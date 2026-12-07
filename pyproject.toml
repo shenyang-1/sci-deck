@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sci-deck"
+version = "0.2.0"
+description = "Lightweight bidirectional Python toolkit for scientific presentations and publication figures on native .pptx masters"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "python-pptx>=1.0",
+    "PyYAML>=6.0",
+    "Pillow>=10.0",
+    "PyMuPDF>=1.24",
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.7", "numpy>=1.24"]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+sci-deck = "sci_deck.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["sci_deck*"]
+
+[tool.setuptools.package-data]
+sci_deck = ["export_com.ps1"]

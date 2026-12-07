@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import csv
-import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT.parent))
+from sci_deck import mpl_style as js
 
-import journal_style as js
+ROOT = Path(__file__).resolve().parents[1]
 
 js.apply_style(font_size=9.5)
 

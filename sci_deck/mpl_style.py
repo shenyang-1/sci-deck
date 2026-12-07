@@ -1,4 +1,4 @@
-"""Shared Nature/JACS-inspired matplotlib style for sci-deck figures."""
+"""Optional Nature/JACS-inspired matplotlib style defaults for presentation plots."""
 
 from __future__ import annotations
 
