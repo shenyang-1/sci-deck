@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import os
 import re
 import subprocess
@@ -157,33 +158,73 @@ def _next_media_partname(package, ext: str) -> PackURI:
         n += 1
 
 
-def _add_svg_picture(slide, svg_path: Path, left, top, width, height):
-    """Embed native vector SVG with an auto-generated fallback PNG per OOXML spec."""
+def _render_svg_fallback_png(svg_path: Path, width_emu: int) -> bytes:
     import fitz
 
     with fitz.open(str(svg_path)) as doc:
         page = doc[0]
-        target_w_in = max(width / EMU_PER_INCH, 0.25)
+        target_w_in = max(width_emu / EMU_PER_INCH, 0.25)
         zoom = min(max((target_w_in * 300.0) / max(page.rect.width, 1.0), 2.0),
                    2400.0 / max(page.rect.width, page.rect.height, 1.0))
-        png_bytes = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=True).tobytes("png")
+        return page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=True).tobytes("png")
 
-    shp = slide.shapes.add_picture(io.BytesIO(png_bytes), left, top, width, height)
-    package = slide.part.package
-    svg_part = Part(_next_media_partname(package, "svg"), "image/svg+xml", package, blob=svg_path.read_bytes())
-    r_id = slide.part.relate_to(svg_part, RT.IMAGE)
 
-    blip = shp._element.blipFill.blip
+def _image_natural_size(img_path: Path) -> tuple[float, float]:
+    if img_path.suffix.lower() == ".svg":
+        import fitz
+        with fitz.open(str(img_path)) as doc:
+            return doc[0].rect.width, doc[0].rect.height
+    with Image.open(img_path) as im:
+        return float(im.size[0]), float(im.size[1])
+
+
+def _set_svg_ext(blip, svg_r_id: str | None) -> None:
     ext_lst = blip.find(qn("a:extLst"))
+    if ext_lst is not None:
+        for ext in list(ext_lst):
+            if ext.get("uri") == SVG_EXT_URI:
+                ext_lst.remove(ext)
+    if svg_r_id is None:
+        return
     if ext_lst is None:
         ext_lst = OxmlElement("a:extLst")
         blip.append(ext_lst)
     ext_lst.append(parse_xml(
         f'<a:ext xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" uri="{SVG_EXT_URI}">'
-        f'<asvg:svgBlip xmlns:asvg="{ASVG_NS}" xmlns:r="{REL_NS}" r:embed="{r_id}"/>'
+        f'<asvg:svgBlip xmlns:asvg="{ASVG_NS}" xmlns:r="{REL_NS}" r:embed="{svg_r_id}"/>'
         f'</a:ext>'
     ))
+
+
+def _get_svg_rid(blip) -> str | None:
+    ext_lst = blip.find(qn("a:extLst"))
+    if ext_lst is None:
+        return None
+    for ext in ext_lst:
+        if ext.get("uri") == SVG_EXT_URI:
+            for child in ext:
+                if child.tag.endswith("svgBlip"):
+                    return child.get(qn("r:embed"))
+    return None
+
+
+def _add_svg_picture(slide, svg_path: Path, left, top, width, height):
+    """Embed native vector SVG with an auto-generated fallback PNG per OOXML spec."""
+    png_bytes = _render_svg_fallback_png(svg_path, int(width))
+    shp = slide.shapes.add_picture(io.BytesIO(png_bytes), left, top, width, height)
+    package = slide.part.package
+    svg_part = Part(_next_media_partname(package, "svg"), "image/svg+xml", package, blob=svg_path.read_bytes())
+    r_id = slide.part.relate_to(svg_part, RT.IMAGE)
+    _set_svg_ext(shp._element.blipFill.blip, r_id)
     return shp
+
+
+def _source_tag(img_path: Path, project_dir: Path) -> str:
+    try:
+        rel = img_path.resolve().relative_to(project_dir.resolve()).as_posix()
+    except ValueError:
+        rel = img_path.resolve().as_posix()
+    return f"scideck:src={rel}"
 
 
 class SlideCanvas:
@@ -244,13 +285,7 @@ class SlideCanvas:
             raise FileNotFoundError(f"Image not found: {img_path}")
 
         is_svg = img_path.suffix.lower() == ".svg"
-        if is_svg:
-            import fitz
-            with fitz.open(str(img_path)) as doc:
-                nat_w, nat_h = doc[0].rect.width, doc[0].rect.height
-        else:
-            with Image.open(img_path) as im:
-                nat_w, nat_h = im.size
+        nat_w, nat_h = _image_natural_size(img_path)
 
         if w is not None and h is not None:
             scale = min(w / nat_w, h / nat_h)
@@ -269,6 +304,7 @@ class SlideCanvas:
         else:
             shp = self.slide.shapes.add_picture(str(img_path), u(pl), u(pt_), u(pw), u(ph))
         shp.name = self._tag(role)
+        shp._element.nvPicPr.cNvPr.set("descr", _source_tag(img_path, self.project_dir))
         shp.box = (pl, pt_, pw, ph)
         if self.unit == "mm":
             shp.box_mm = shp.box
@@ -468,6 +504,167 @@ def export_outputs(
     subprocess.run(cmd, check=True)
 
 
+def slide_id_of(slide, fallback_idx: int) -> str:
+    for sh in slide.shapes:
+        if sh.name.startswith("scideck:"):
+            parts = sh.name.split(":")
+            if len(parts) >= 2 and parts[1]:
+                return parts[1]
+    return f"slide_{fallback_idx}"
+
+
+def refresh_images_in_pptx(
+    prs: Presentation, project_dir: Path, target_ids: set[str] | None = None
+) -> tuple[list[tuple[int, str]], int]:
+    """Hot-swap linked images in place without touching text, lines, positions, or z-order."""
+    updated: list[tuple[int, str]] = []
+    replaced_count = 0
+    for idx, slide in enumerate(prs.slides, start=1):
+        sid = slide_id_of(slide, idx)
+        if target_ids is not None and sid not in target_ids:
+            continue
+        slide_changed = False
+        for sh in slide.shapes:
+            if sh._element.tag != qn("p:pic"):
+                continue
+            descr = sh._element.nvPicPr.cNvPr.get("descr", "")
+            if not descr.startswith("scideck:src="):
+                continue
+            raw_src = descr[len("scideck:src="):].strip()
+            src_path = Path(raw_src)
+            if not src_path.is_absolute():
+                src_path = (project_dir / src_path).resolve()
+            if not src_path.exists():
+                print(f"[warn] Linked image missing, skipped: {src_path}")
+                continue
+
+            cur_l, cur_t, cur_w, cur_h = int(sh.left), int(sh.top), int(sh.width), int(sh.height)
+            nat_w, nat_h = _image_natural_size(src_path)
+            cur_ar = cur_w / max(cur_h, 1)
+            nat_ar = nat_w / max(nat_h, 1e-6)
+            if abs(cur_ar - nat_ar) / nat_ar > 0.002:
+                scale = min(cur_w / nat_w, cur_h / nat_h)
+                pw, ph = int(round(nat_w * scale)), int(round(nat_h * scale))
+                sh.left = cur_l + (cur_w - pw) // 2
+                sh.top = cur_t + (cur_h - ph) // 2
+                sh.width, sh.height = pw, ph
+            else:
+                pw = cur_w
+
+            blip = sh._element.blipFill.blip
+            if src_path.suffix.lower() == ".svg":
+                png_bytes = _render_svg_fallback_png(src_path, pw)
+                _, png_rid = slide.part.get_or_add_image_part(io.BytesIO(png_bytes))
+                blip.set(qn("r:embed"), png_rid)
+                pkg = slide.part.package
+                svg_part = Part(_next_media_partname(pkg, "svg"), "image/svg+xml", pkg, blob=src_path.read_bytes())
+                svg_rid = slide.part.relate_to(svg_part, RT.IMAGE)
+                _set_svg_ext(blip, svg_rid)
+            else:
+                _, img_rid = slide.part.get_or_add_image_part(str(src_path))
+                blip.set(qn("r:embed"), img_rid)
+                _set_svg_ext(blip, None)
+            slide_changed = True
+            replaced_count += 1
+        if slide_changed:
+            updated.append((idx, sid))
+    return updated, replaced_count
+
+
+def export_layout_json(
+    pptx_path: Path, unit: str = "mm", target_ids: set[str] | None = None, out_path: str = "-"
+) -> dict:
+    """Read-only export of all shapes' current coordinates, text, and managed status."""
+    prs = Presentation(str(pptx_path))
+    div = 36000.0 if unit == "mm" else 12700.0
+    data = {
+        "pptx": str(pptx_path),
+        "unit": unit,
+        "canvas": {"w": round(prs.slide_width / div, 2), "h": round(prs.slide_height / div, 2)},
+        "slides": [],
+    }
+    for idx, slide in enumerate(prs.slides, start=1):
+        sid = slide_id_of(slide, idx)
+        if target_ids is not None and sid not in target_ids:
+            continue
+        items = []
+        for sh in slide.shapes:
+            is_pic = sh._element.tag == qn("p:pic")
+            descr = sh._element.nvPicPr.cNvPr.get("descr", "") if is_pic else ""
+            if is_pic:
+                kind = "svg" if _get_svg_rid(sh._element.blipFill.blip) else "image"
+            elif sh.has_text_frame and sh.text_frame.text.strip():
+                kind = "text"
+            else:
+                kind = "shape"
+            entry = {
+                "name": sh.name,
+                "managed": sh.name.startswith("scideck:"),
+                "kind": kind,
+                "x": round(sh.left / div, 2),
+                "y": round(sh.top / div, 2),
+                "w": round(sh.width / div, 2),
+                "h": round(sh.height / div, 2),
+            }
+            if descr.startswith("scideck:src="):
+                entry["source"] = descr[len("scideck:src="):]
+            if sh.has_text_frame and sh.text_frame.text.strip():
+                entry["text"] = sh.text_frame.text.strip()
+            items.append(entry)
+        data["slides"].append({"index": idx, "id": sid, "shapes": items})
+
+    text_out = json.dumps(data, ensure_ascii=False, indent=2)
+    if out_path == "-":
+        print(text_out)
+    else:
+        dst = Path(out_path).resolve()
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(text_out, encoding="utf-8")
+        print(f"[layout] Exported -> {dst}")
+    return data
+
+
+def pull_images_from_pptx(pptx_path: Path, dst_dir: Path, target_ids: set[str] | None = None) -> list[Path]:
+    """Read-only extraction of embedded SVG/raster images from a PPTX to a local folder."""
+    prs = Presentation(str(pptx_path))
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[Path] = []
+    for idx, slide in enumerate(prs.slides, start=1):
+        sid = slide_id_of(slide, idx)
+        if target_ids is not None and sid not in target_ids:
+            continue
+        seq = 0
+        for sh in slide.shapes:
+            if sh._element.tag != qn("p:pic"):
+                continue
+            seq += 1
+            blip = sh._element.blipFill.blip
+            r_id = _get_svg_rid(blip) or blip.get(qn("r:embed"))
+            if not r_id or r_id not in slide.part.rels:
+                continue
+            part = slide.part.related_part(r_id)
+            ext = Path(str(part.partname)).suffix or ".bin"
+            raw_name = sh.name[len(f"scideck:{sid}:"):] if sh.name.startswith(f"scideck:{sid}:") else sh.name
+            clean_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("_") or f"pic{seq}"
+            out_file = dst_dir / f"{idx:02d}_{sid}_{clean_name}{ext}"
+            if out_file.exists():
+                out_file = dst_dir / f"{idx:02d}_{sid}_{clean_name}_{seq}{ext}"
+            out_file.write_bytes(part.blob)
+            saved.append(out_file)
+    print(f"[pull] Extracted {len(saved)} image(s) -> {dst_dir}")
+    return saved
+
+
+def save_atomic(prs: Presentation, out: Path) -> None:
+    tmp_out = out.with_suffix(".tmp.pptx")
+    prs.save(str(tmp_out))
+    try:
+        os.replace(tmp_out, out)
+    except PermissionError as exc:
+        tmp_out.unlink(missing_ok=True)
+        raise SystemExit(f"目标文件正被 PowerPoint 占用，请先关闭后再更新：{out}") from exc
+
+
 def run_deck_builder(
     template: str | Path,
     output: str | Path,
@@ -482,9 +679,12 @@ def run_deck_builder(
     cli_args: list[str] | None = None,
 ) -> Path:
     """Shared CLI + incremental build engine for YAML decks and custom Python decks."""
-    ap = argparse.ArgumentParser(description="Build or incrementally update a scientific PPTX.")
-    ap.add_argument("--slides", help="Comma-separated slide IDs to update (e.g. s2u-control,context-bench)")
+    ap = argparse.ArgumentParser(description="Build, refresh images, or inspect a scientific PPTX.")
+    ap.add_argument("--slides", help="Comma-separated slide IDs to target (e.g. s2u-control,context-bench)")
     ap.add_argument("--figs", nargs="?", const="all", default=None, help="Run all or matching figure scripts")
+    ap.add_argument("--refresh-images", action="store_true", help="Hot-swap linked images in place without touching layout, text, or lines")
+    ap.add_argument("--export-layout", nargs="?", const="-", default=None, help="Read-only export of all shape coordinates & text to JSON (path or stdout)")
+    ap.add_argument("--pull-images", type=Path, default=None, help="Read-only extract embedded SVG/raster images from PPTX into a folder")
     ap.add_argument("--preview", action="store_true", help="Export PNG previews for updated slides via PowerPoint")
     ap.add_argument("--pdf", action="store_true", help="Export lossless vector PDF alongside the PPTX")
     ap.add_argument("--dpi", type=int, default=None, help="Rasterize updated slides from vector PDF at exact DPI (e.g. 600)")
@@ -493,16 +693,50 @@ def run_deck_builder(
     ap.add_argument("--output", type=Path, default=None, help="Optional override output PPTX path")
     args = ap.parse_args(cli_args)
 
-    merged_theme = {**DEFAULT_THEME, **(theme or {})}
-    if args.figs is not None:
-        run_fig_scripts(project_dir, args.figs, figs_dir=figs_dir)
-
-    tpl = Path(template)
-    if not tpl.is_absolute():
-        tpl = (project_dir / tpl).resolve()
+    target_ids = {s.strip() for s in args.slides.split(",") if s.strip()} if args.slides else None
     out = Path(args.output or output)
     if not out.is_absolute():
         out = (project_dir / out).resolve()
+
+    if args.export_layout is not None:
+        if not out.exists():
+            raise SystemExit(f"PPTX not found: {out}")
+        export_layout_json(out, unit=unit, target_ids=target_ids, out_path=args.export_layout)
+        return out
+
+    if args.pull_images is not None:
+        if not out.exists():
+            raise SystemExit(f"PPTX not found: {out}")
+        dst = args.pull_images if args.pull_images.is_absolute() else (project_dir / args.pull_images).resolve()
+        pull_images_from_pptx(out, dst, target_ids=target_ids)
+        return out
+
+    if args.figs is not None:
+        run_fig_scripts(project_dir, args.figs, figs_dir=figs_dir)
+
+    if args.refresh_images:
+        if not out.exists():
+            raise SystemExit(f"PPTX not found for --refresh-images: {out}")
+        prs = Presentation(str(out))
+        updated, count = refresh_images_in_pptx(prs, project_dir, target_ids=target_ids)
+        save_atomic(prs, out)
+        print(f"[refresh] Replaced {count} image(s) in {out} | slides: {', '.join(sid for _, sid in updated) or 'none'}")
+        if (args.preview or args.pdf or args.dpi) and updated:
+            pdir = preview_dir or (out.parent / "previews")
+            pdf_out = out.with_suffix(".pdf") if args.pdf else None
+            export_outputs(out, pdir if (args.preview or args.dpi) else None, updated,
+                           preview=args.preview, pdf_path=pdf_out, dpi=args.dpi)
+            if pdf_out:
+                print(f"[export] PDF -> {pdf_out}")
+            if args.preview or args.dpi:
+                tag = f" @ {args.dpi} dpi" if args.dpi else ""
+                print(f"[preview] Exported {len(updated)} slide(s){tag} -> {pdir}")
+        return out
+
+    merged_theme = {**DEFAULT_THEME, **(theme or {})}
+    tpl = Path(template)
+    if not tpl.is_absolute():
+        tpl = (project_dir / tpl).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
 
     fresh_build = args.fresh or not out.exists()
@@ -512,7 +746,6 @@ def run_deck_builder(
     else:
         prs = Presentation(str(out))
 
-    target_ids = {s.strip() for s in args.slides.split(",") if s.strip()} if args.slides else None
     default_layout = resolve_layout(prs, layout)
     updated: list[tuple[int, str]] = []
 
@@ -537,14 +770,7 @@ def run_deck_builder(
             render_spec_slide(ctx, handler)
         updated.append((idx, sid))
 
-    tmp_out = out.with_suffix(".tmp.pptx")
-    prs.save(str(tmp_out))
-    try:
-        os.replace(tmp_out, out)
-    except PermissionError as exc:
-        tmp_out.unlink(missing_ok=True)
-        raise SystemExit(f"目标文件正被 PowerPoint 占用，请先关闭后再更新：{out}") from exc
-
+    save_atomic(prs, out)
     mode = "fresh" if fresh_build else "incremental"
     print(f"[deck] Saved ({mode}) -> {out} | updated: {', '.join(sid for _, sid in updated)}")
 
@@ -563,10 +789,17 @@ def run_deck_builder(
 
 def main() -> None:
     if len(sys.argv) < 2 or sys.argv[1].startswith("-"):
-        raise SystemExit("Usage: python build_deck.py <deck.yaml> [--slides id1,id2] [--figs [names]] [--preview] [--pdf] [--dpi 600] [--fresh]")
-    deck_path = Path(sys.argv[1]).resolve()
-    project_dir = deck_path.parent
-    cfg = yaml.safe_load(deck_path.read_text(encoding="utf-8"))
+        raise SystemExit(
+            "Usage:\n"
+            "  python build_deck.py <deck.yaml> [--slides id1,id2] [--figs [names]] [--refresh-images] [--export-layout [out.json]] [--pull-images <dir>] [--preview] [--pdf] [--dpi 600] [--fresh]\n"
+            "  python build_deck.py <file.pptx> [--refresh-images | --export-layout [out.json] | --pull-images <dir>]"
+        )
+    target = Path(sys.argv[1]).resolve()
+    if target.suffix.lower() == ".pptx":
+        run_deck_builder(target, target, [], project_dir=target.parent, cli_args=sys.argv[2:])
+        return
+    project_dir = target.parent
+    cfg = yaml.safe_load(target.read_text(encoding="utf-8"))
     slides = [(str(spec["id"]), spec) for spec in cfg.get("slides", [])]
     run_deck_builder(
         cfg["template"],
