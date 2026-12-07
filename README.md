@@ -30,3 +30,4 @@
 
 - **独立命令**：可直接对任意 `.pptx` 执行只读回读或热更新：`python sci-deck\build_deck.py figure.pptx --export-layout layout.json`。
 - **导出与文件锁保护**：`--preview`（真实纵横比 PNG）、`--pdf`（无损矢量 PDF）、`--dpi 600`（从矢量 PDF 按精确 DPI 栅格化 PNG）、`--fresh`（从只读母版重新克隆）、`--output <path>`（临时改输出路径）；写入统一走 `.tmp.pptx` 原子替换，遇 PowerPoint 文件占用给出明确提示。
+  - 导出 `--pdf` / `--dpi` 时，会自动用 PyMuPDF 将 `.pptx` 中的原始高分位图（含 `srcRect` 裁切图）原位回填进 PDF，绕过 Windows PowerPoint 导出 PDF 的 `200 DPI` 位图降采样（保守跳过 SVG 矢量、旋转/翻转或带特效的图片，并在保存时 `garbage=4` 去重）。
