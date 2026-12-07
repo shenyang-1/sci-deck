@@ -15,9 +15,9 @@
    ```powershell
    python sci-deck\build_deck.py sci-deck\demo\deck.yaml --figs --fresh --preview
    ```
-2. **Python `SlideCanvas`（自由画布与论文配图）**：通过 `run_deck_builder(...)` 注册每页函数（可与声明式 `dict` 混用），调用 `ctx.title / label / pic / hairline / arrow / box / note`，或直接操作原生 `ctx.slide`。
+2. **Python `SlideCanvas`（自由画布与论文配图）**：通过 `run_deck_builder(...)` 注册每页函数（可与声明式 `dict` 混用），调用 `ctx.title / label / pic / placeholder / hairline / arrow / box / note`，或直接操作原生 `ctx.slide`。
    - **默认单位 `mm`**（对齐期刊规范与 PowerPoint 标尺，也支持 `unit="pt"`；字号 `size` 与线宽 `line_width` 始终为 `pt`）。
-   - **原生 `.svg` 无损嵌入**：`ctx.pic(path, l, t, w, h)` 直接支持 `.svg`（自动生成 OOXML 规范要求的兼容回退 PNG 并嵌入原始 `.svg` 矢量）与位图；支持只传 `w` 或只传 `h` 自动等比；返回对象附带 `.box`（当前单位）、`.box_mm`、`.box_pt` 便于相对锚定。
+   - **原生 `.svg` 无损嵌入与占位框**：`ctx.pic(path, l, t, w, h)` 直接支持 `.svg`（自动生成 OOXML 兼容回退 PNG 并嵌入原始 `.svg` 矢量）与位图，支持只传 `w` 或只传 `h` 自动等比；草图阶段可用 `ctx.placeholder(l, t, w, h, text)` 画虚线占位框（默认附带当前物理尺寸如 `88 × 60 mm`），与 `ctx.pic()` 均返回 `.box` / `.box_mm` / `.box_pt`，真图到位可直接原位替换。
    - **原生上下标与主题**：文本自动解析 `^{19}F R_{1\rho}`、`^{1}H`、`D_{2}O`、`p_{B}`、`\Delta{}G`、`\rightleftharpoons` 等为原生 OpenXML 上下标；内置汇报 `DEFAULT_THEME` 与纯英文论文 `FIGURE_THEME`（`Arial`、`font_zh=None` 不写东亚字体）。
 
 ## 三种清晰的协作动作

@@ -359,7 +359,28 @@ class SlideCanvas:
         if text is not None:
             shp.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
             write_rich_text(shp.text_frame, text, self.theme, text_size, text_color, align="center")
+        shp.box = (l, t, w, h)
+        if self.unit == "mm":
+            shp.box_mm = shp.box
+            shp.box_pt = tuple(v * PT_PER_MM for v in shp.box)
+        else:
+            shp.box_pt = shp.box
+            shp.box_mm = tuple(v / PT_PER_MM for v in shp.box)
         return shp
+
+    def placeholder(
+        self, l: float, t: float, w: float, h: float, text: str = "Placeholder",
+        *, size: float = 9.0, show_size: bool = True, role: str | None = None,
+    ):
+        """Draw a dashed layout placeholder box (drop-in swappable with `pic()` via `.box`)."""
+        label = str(text)
+        if show_size:
+            dim = f"{round(w, 1):g} × {round(h, 1):g} {self.unit}"
+            label = f"{label}\n({dim})" if label else dim
+        return self.box(
+            l, t, w, h, fill="ph_bg", line="ph_bd", line_width=0.9, dash=True,
+            text=label, text_size=size, text_color="muted", role=role,
+        )
 
     def note(self, text: str) -> None:
         self.slide.notes_slide.notes_text_frame.text = str(text or "")
@@ -419,8 +440,7 @@ def render_spec_slide(ctx: SlideCanvas, spec: dict) -> None:
         if panel.get("image"):
             ctx.pic(panel["image"], *body, role=f"p{idx}:img")
         elif panel.get("placeholder"):
-            ctx.box(*body, fill="ph_bg", line="ph_bd", line_width=1.0, dash=True,
-                    text=panel["placeholder"], role=f"p{idx}:ph")
+            ctx.placeholder(*body, panel["placeholder"], size=10.5, role=f"p{idx}:ph")
         elif panel.get("text"):
             ctx.label(*body, panel["text"], 12.0, "ink", align=panel.get("align", "left"), role=f"p{idx}:text")
     if "note" in spec:
