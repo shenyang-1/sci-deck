@@ -1,12 +1,18 @@
 param(
     [Parameter(Mandatory = $true)][string]$PptxPath,
-    [Parameter(Mandatory = $true)][string]$OutDir,
-    [Parameter(Mandatory = $true)][string]$Specs
+    [string]$OutDir = "",
+    [string]$Specs = "",
+    [string]$PdfPath = "",
+    [int]$LongEdge = 1920
 )
 
 $ErrorActionPreference = "Stop"
 $fullPath = (Resolve-Path $PptxPath).Path
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+if ($OutDir) { New-Item -ItemType Directory -Force -Path $OutDir | Out-Null }
+if ($PdfPath) {
+    $pdfDir = Split-Path -Parent $PdfPath
+    if ($pdfDir) { New-Item -ItemType Directory -Force -Path $pdfDir | Out-Null }
+}
 
 $hadPpt = @(Get-Process -Name POWERPNT -ErrorAction SilentlyContinue).Count -gt 0
 $ppt = New-Object -ComObject PowerPoint.Application
@@ -21,17 +27,34 @@ try {
         }
     }
     if ($null -eq $pres) {
-        # ReadOnly = $true, Untitled = $false, WithWindow = $false
-        $pres = $ppt.Presentations.Open($fullPath, $true, $false, $false)
+        # ReadOnly = msoTrue (-1), Untitled = msoFalse (0), WithWindow = msoFalse (0)
+        $pres = $ppt.Presentations.Open($fullPath, -1, 0, 0)
         $openedHere = $true
     }
-    foreach ($item in ($Specs -split ",")) {
-        if (-not $item.Trim()) { continue }
-        $parts = $item -split ":", 2
-        $idx = [int]$parts[0]
-        $sid = $parts[1]
-        $outPng = Join-Path $OutDir ("{0:D2}_{1}.png" -f $idx, $sid)
-        $pres.Slides.Item($idx).Export($outPng, "PNG", 1920, 1080)
+
+    if ($PdfPath) {
+        # ppSaveAsPDF = 32 (preserves native SVG vectors and embedded fonts)
+        $pres.SaveAs($PdfPath, 32)
+    }
+
+    if ($OutDir -and $Specs) {
+        $sw = [double]$pres.PageSetup.SlideWidth
+        $sh = [double]$pres.PageSetup.SlideHeight
+        if ($sw -ge $sh) {
+            $expW = $LongEdge
+            $expH = [int][Math]::Round($LongEdge * ($sh / $sw))
+        } else {
+            $expH = $LongEdge
+            $expW = [int][Math]::Round($LongEdge * ($sw / $sh))
+        }
+        foreach ($item in ($Specs -split ",")) {
+            if (-not $item.Trim()) { continue }
+            $parts = $item -split ":", 2
+            $idx = [int]$parts[0]
+            $sid = $parts[1]
+            $outPng = Join-Path $OutDir ("{0:D2}_{1}.png" -f $idx, $sid)
+            $pres.Slides.Item($idx).Export($outPng, "PNG", $expW, $expH)
+        }
     }
 }
 finally {
