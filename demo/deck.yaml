@@ -1,0 +1,31 @@
+# 将 template 替换为你的只读 .pptx 母版路径（脚本永不修改源母版）
+template: "path/to/your_template.pptx"
+output: "build/demo.pptx"
+layout: "仅标题"
+
+slides:
+  - id: S1
+    title: "Context-Dependent Dynamics via ^{19}F R_{1\\rho} NMR"
+    layout: 2col
+    ratios: [0.55, 0.45]
+    divider: true
+    panels:
+      - label: "Sequence Context Encodes C4 / C2 Bias"
+        image: "build/figs/demo_context_bar.png"
+        caption: "p_{B} = 17.4 \\pm 0.8%  \\cdot  \\tau_{ex} = 14.3 \\mu{}s"
+      - label: "Free-Energy Benchmark (NMR vs MD)"
+        image: "build/figs/demo_dg_scatter.png"
+        caption: "\\Delta{}G_{MD} reproduces sign across flanking contexts"
+    note: "示例演讲者备注：页面仅保留核心结论与证据，背景解释放在口述。"
+
+  - id: S2
+    title: "Stage 1 增量更新与原语验证（top-bottom）"
+    layout: top-bottom
+    ratios: [0.58, 0.42]
+    divider: true
+    panels:
+      - label: "Derived Figure from data/demo_metrics.csv"
+        image: "build/figs/demo_context_bar.png"
+      - placeholder: "待放入 raw/ 高分结构图（支持 --slides S2 单独刷新并保留本页手加标注）"
+        caption: "C2 \\rightleftharpoons C4 exchange  \\cdot  \\Delta\\omega = 4.35 ppm"
+    note: "验证仅更新 S2 时，S1 及 S2 上的手加标注均不受影响。"
