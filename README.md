@@ -20,10 +20,10 @@ sci-deck build demo/deck.yaml --figs --fresh --preview
 sci-deck build demo/deck.yaml --slides S2 --preview
 
 # 2. 原地热更新关联图片（PPT 版面说了算；文字、线条、位置、图层顺序全不动）
-sci-deck refresh Fig5.pptx --pdf --dpi 600
+sci-deck refresh layout/Fig5.pptx --pdf --dpi 600   # 若源图路径相对其他根目录，可补 --project-dir .
 
-# 3. 纯导出（手调完 PPT 后直接导矢量 PDF / 600 DPI PNG / 快速预览）
-sci-deck export Fig5.pptx --pdf --dpi 600 --out-dir ./export
+# 3. 纯导出（手调完 PPT 后直接导矢量 PDF / 600 DPI PNG / 快速预览；支持 --slides 只导出指定页）
+sci-deck export layout/Fig5.pptx --pdf --dpi 600 --out-dir ./export
 
 # 4. 只读查看版面坐标（输出全部元素的 mm 坐标、文本与 managed 状态 JSON）
 sci-deck inspect Fig5.pptx --out layout.json

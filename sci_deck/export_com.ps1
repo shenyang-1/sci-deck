@@ -22,6 +22,9 @@ $openedHere = $false
 try {
     foreach ($p in $ppt.Presentations) {
         if ($p.FullName -ieq $fullPath) {
+            if ($p.Saved -eq 0) {
+                throw "目标 PPTX 在 PowerPoint 中有未保存修改，请先按 Ctrl+S 保存后再导出：$fullPath"
+            }
             $pres = $p
             break
         }

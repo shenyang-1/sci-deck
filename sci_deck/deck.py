@@ -107,6 +107,9 @@ def build_slides(
     fresh: bool = False,
     reset_slide: bool = False,
 ) -> tuple[list[tuple[int, str]], bool]:
+    if os.path.normcase(str(template.resolve())) == os.path.normcase(str(output.resolve())):
+        raise SystemExit(f"禁止覆盖只读母版：output 与 template 指向同一文件：{output}")
+
     merged_theme = {**DEFAULT_THEME, **(theme or {})}
     fresh_build = fresh or not output.exists()
     if fresh_build:
@@ -143,6 +146,24 @@ def build_slides(
     return updated, fresh_build
 
 
+def _resolve_linked_source(raw_src: str, project_dir: Path) -> Path | None:
+    p = Path(raw_src)
+    if p.is_absolute():
+        return p if p.exists() else None
+    for base in (project_dir, project_dir.parent):
+        cand = (base / p).resolve()
+        if cand.exists():
+            return cand
+    return None
+
+
+def _drop_rel_if_unused(slide, r_id: str | None) -> None:
+    if not r_id or r_id not in slide.part.rels:
+        return
+    if not any(el.get(qn("r:embed")) == r_id for el in slide._element.iter()):
+        slide.part.drop_rel(r_id)
+
+
 def refresh_images_in_pptx(
     prs: Presentation, project_dir: Path, target_ids: set[str] | None = None
 ) -> tuple[list[tuple[int, str]], int]:
@@ -161,20 +182,31 @@ def refresh_images_in_pptx(
             if not descr.startswith("scideck:src="):
                 continue
             raw_src = descr[len("scideck:src="):].strip()
-            src_path = Path(raw_src)
-            if not src_path.is_absolute():
-                src_path = (project_dir / src_path).resolve()
-            if not src_path.exists():
-                print(f"[warn] Linked image missing, skipped: {src_path}")
+            src_path = _resolve_linked_source(raw_src, project_dir)
+            if src_path is None:
+                print(f"[warn] Linked image missing, skipped: {(project_dir / raw_src).resolve()}")
                 continue
 
             cur_l, cur_t, cur_w, cur_h = int(sh.left), int(sh.top), int(sh.width), int(sh.height)
             nat_w, nat_h = image_natural_size(src_path)
+
+            # Account for any manual PowerPoint crop (<a:srcRect>) so cropped panels keep exact frame
+            vis_w, vis_h = nat_w, nat_h
+            src_rect = sh._element.blipFill.find(qn("a:srcRect"))
+            if src_rect is not None:
+                l = int(src_rect.get("l", "0"))
+                t = int(src_rect.get("t", "0"))
+                r = int(src_rect.get("r", "0"))
+                b = int(src_rect.get("b", "0"))
+                fw = max(1.0 - (l + r) / 100000.0, 1e-4)
+                fh = max(1.0 - (t + b) / 100000.0, 1e-4)
+                vis_w, vis_h = nat_w * fw, nat_h * fh
+
             cur_ar = cur_w / max(cur_h, 1)
-            nat_ar = nat_w / max(nat_h, 1e-6)
+            nat_ar = vis_w / max(vis_h, 1e-6)
             if abs(cur_ar - nat_ar) / nat_ar > 0.002:
-                scale = min(cur_w / nat_w, cur_h / nat_h)
-                pw, ph = int(round(nat_w * scale)), int(round(nat_h * scale))
+                scale = min(cur_w / vis_w, cur_h / vis_h)
+                pw, ph = int(round(vis_w * scale)), int(round(vis_h * scale))
                 sh.left = cur_l + (cur_w - pw) // 2
                 sh.top = cur_t + (cur_h - ph) // 2
                 sh.width, sh.height = pw, ph
@@ -182,18 +214,32 @@ def refresh_images_in_pptx(
                 pw = cur_w
 
             blip = sh._element.blipFill.blip
+            old_img_rid = blip.get(qn("r:embed"))
+            old_svg_rid = get_svg_rid(blip)
+
             if src_path.suffix.lower() == ".svg":
+                svg_bytes = src_path.read_bytes()
+                if old_svg_rid and old_svg_rid in slide.part.rels and slide.part.related_part(old_svg_rid).blob == svg_bytes:
+                    svg_rid = old_svg_rid
+                else:
+                    pkg = slide.part.package
+                    svg_part = Part(next_media_partname(pkg, "svg"), "image/svg+xml", pkg, blob=svg_bytes)
+                    svg_rid = slide.part.relate_to(svg_part, RT.IMAGE)
                 png_bytes = render_svg_fallback_png(src_path, pw)
                 _, png_rid = slide.part.get_or_add_image_part(io.BytesIO(png_bytes))
                 blip.set(qn("r:embed"), png_rid)
-                pkg = slide.part.package
-                svg_part = Part(next_media_partname(pkg, "svg"), "image/svg+xml", pkg, blob=src_path.read_bytes())
-                svg_rid = slide.part.relate_to(svg_part, RT.IMAGE)
                 set_svg_ext(blip, svg_rid)
+                if old_svg_rid != svg_rid:
+                    _drop_rel_if_unused(slide, old_svg_rid)
+                if old_img_rid != png_rid:
+                    _drop_rel_if_unused(slide, old_img_rid)
             else:
                 _, img_rid = slide.part.get_or_add_image_part(str(src_path))
                 blip.set(qn("r:embed"), img_rid)
                 set_svg_ext(blip, None)
+                _drop_rel_if_unused(slide, old_svg_rid)
+                if old_img_rid != img_rid:
+                    _drop_rel_if_unused(slide, old_img_rid)
             slide_changed = True
             replaced_count += 1
         if slide_changed:

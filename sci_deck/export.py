@@ -83,6 +83,12 @@ def restore_pdf_raster_images(pptx_path: Path, pdf_path: Path, tol_pt: float = 1
 
     replaced = 0
     with fitz.open(str(pdf_path)) as doc:
+        # Count total image-rect occurrences of each xref across the whole PDF to avoid cross-page side effects
+        doc_xref_hits: dict[int, int] = {}
+        for p in doc:
+            for x in {img[0] for img in p.get_images(full=True)}:
+                doc_xref_hits[x] = doc_xref_hits.get(x, 0) + len(p.get_image_rects(x))
+
         for page_idx, candidates in enumerate(pptx_pages):
             if not candidates or page_idx >= len(doc):
                 continue
@@ -90,7 +96,7 @@ def restore_pdf_raster_images(pptx_path: Path, pdf_path: Path, tol_pt: float = 1
             pdf_slots: dict[int, dict] = {}
             for img in page.get_images(full=True):
                 xref, pdf_w, pdf_h = img[0], img[2], img[3]
-                if xref in pdf_slots:
+                if xref in pdf_slots or doc_xref_hits.get(xref, 0) != 1:
                     continue
                 rects = page.get_image_rects(xref, transform=True)
                 if len(rects) != 1:
@@ -141,9 +147,24 @@ def restore_pdf_raster_images(pptx_path: Path, pdf_path: Path, tol_pt: float = 1
     return replaced
 
 
+def _trim_pdf_pages(pdf_path: Path, page_indices_1based: list[int]) -> None:
+    """Keep only selected 1-based pages in pdf_path when subset export is requested."""
+    import fitz
+
+    with fitz.open(str(pdf_path)) as doc:
+        keep = [i - 1 for i in page_indices_1based if 1 <= i <= len(doc)]
+        if not keep or len(keep) == len(doc):
+            return
+        doc.select(keep)
+        tmp_pdf = pdf_path.with_suffix(".tmp.pdf")
+        doc.save(str(tmp_pdf), garbage=4, deflate=True)
+    os.replace(tmp_pdf, pdf_path)
+
+
 def export_outputs(
     pptx_path: Path, out_dir: Path | None, updated: list[tuple[int, str]],
     *, preview: bool = False, pdf_path: Path | None = None, dpi: int | None = None,
+    trim_pdf: bool = False,
 ) -> None:
     helper = Path(__file__).resolve().parent / "export_com.ps1"
     if dpi is not None:
@@ -162,6 +183,8 @@ def export_outputs(
                 for idx, sid in updated:
                     pix = doc[idx - 1].get_pixmap(dpi=dpi, alpha=False)
                     pix.save(str(out_dir / f"{idx:02d}_{sid}_{dpi}dpi.png"))
+        if pdf_path is not None and trim_pdf and updated:
+            _trim_pdf_pages(pdf_path, [idx for idx, _ in updated])
         if pdf_path is None:
             target_pdf.unlink(missing_ok=True)
         return
@@ -177,3 +200,5 @@ def export_outputs(
         restored = restore_pdf_raster_images(pptx_path, pdf_path)
         if restored:
             print(f"[export] Restored {restored} full-res raster image(s) in PDF")
+        if trim_pdf and updated:
+            _trim_pdf_pages(pdf_path, [idx for idx, _ in updated])
