@@ -18,6 +18,7 @@ from pptx.oxml.ns import qn
 from .canvas import SlideCanvas, render_spec_slide
 from .media import (
     get_svg_rid,
+    picture_source,
     image_natural_size,
     next_media_partname,
     render_svg_fallback_png,
@@ -234,7 +235,8 @@ def refresh_images_in_pptx(
                 if old_img_rid != png_rid:
                     _drop_rel_if_unused(slide, old_img_rid)
             else:
-                _, img_rid = slide.part.get_or_add_image_part(str(src_path))
+                source = picture_source(src_path, round(pw * nat_w / vis_w))
+                _, img_rid = slide.part.get_or_add_image_part(source)
                 blip.set(qn("r:embed"), img_rid)
                 set_svg_ext(blip, None)
                 _drop_rel_if_unused(slide, old_svg_rid)
@@ -284,6 +286,8 @@ def export_layout_json(
             }
             if descr.startswith("scideck:src="):
                 entry["source"] = descr[len("scideck:src="):]
+                if entry["source"].lower().endswith(".pdf"):
+                    entry["kind"] = "pdf"
             if sh.has_text_frame and sh.text_frame.text.strip():
                 entry["text"] = sh.text_frame.text.strip()
             items.append(entry)

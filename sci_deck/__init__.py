@@ -7,6 +7,8 @@ from .export import export_outputs, restore_pdf_raster_images
 from .media import pull_images_from_pptx
 from .text import DEFAULT_THEME, parse_rich_text, rgb, write_rich_text
 
+from .vector import restore_pdf_vector_images
+
 __all__ = [
     "DEFAULT_THEME",
     "SlideCanvas",
@@ -18,6 +20,7 @@ __all__ = [
     "refresh_images_in_pptx",
     "render_spec_slide",
     "restore_pdf_raster_images",
+    "restore_pdf_vector_images",
     "rgb",
     "run_deck",
     "write_rich_text",

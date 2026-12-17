@@ -13,6 +13,7 @@ from pptx import Presentation
 from pptx.oxml.ns import qn
 
 from .media import get_svg_rid
+from .vector import restore_pdf_vector_images
 
 
 def _extract_pptx_raster_pics(pptx_path: Path) -> list[list[dict]]:
@@ -26,6 +27,9 @@ def _extract_pptx_raster_pics(pptx_path: Path) -> list[list[dict]]:
                 continue
             blip_fill = sh._element.blipFill
             blip = blip_fill.blip
+            desc = sh._element.nvPicPr.cNvPr.get("descr", "")
+            if desc.startswith("scideck:src=") and desc.lower().endswith(".pdf"):
+                continue  # Vector restoration owns these previews.
             if get_svg_rid(blip) is not None:
                 continue
             if any(ch.tag != qn("a:extLst") for ch in blip):
@@ -164,7 +168,7 @@ def _trim_pdf_pages(pdf_path: Path, page_indices_1based: list[int]) -> None:
 def export_outputs(
     pptx_path: Path, out_dir: Path | None, updated: list[tuple[int, str]],
     *, preview: bool = False, pdf_path: Path | None = None, dpi: int | None = None,
-    trim_pdf: bool = False,
+    trim_pdf: bool = False, project_dir: Path | None = None,
 ) -> None:
     helper = Path(__file__).resolve().parent / "export_com.ps1"
     if dpi is not None:
@@ -174,6 +178,7 @@ def export_outputs(
         cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper),
                "-PptxPath", str(pptx_path), "-PdfPath", str(target_pdf)]
         subprocess.run(cmd, check=True)
+        restore_pdf_vector_images(pptx_path, target_pdf, project_dir=project_dir)
         restored = restore_pdf_raster_images(pptx_path, target_pdf)
         if restored:
             print(f"[export] Restored {restored} full-res raster image(s) in PDF")
@@ -194,9 +199,10 @@ def export_outputs(
         cmd += ["-PdfPath", str(pdf_path)]
     if preview and out_dir is not None and updated:
         specs = ",".join(f"{idx}:{sid}" for idx, sid in updated)
-        cmd += ["-OutDir", str(out_dir), "-Specs", specs]
+        cmd += ["-OutDir", str(out_dir.resolve()), "-Specs", specs]
     subprocess.run(cmd, check=True)
     if pdf_path is not None and pdf_path.exists():
+        restore_pdf_vector_images(pptx_path, pdf_path, project_dir=project_dir)
         restored = restore_pdf_raster_images(pptx_path, pdf_path)
         if restored:
             print(f"[export] Restored {restored} full-res raster image(s) in PDF")

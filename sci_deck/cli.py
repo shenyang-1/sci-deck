@@ -30,14 +30,14 @@ def _parse_ids(raw: str | None) -> set[str] | None:
 
 def _maybe_export(
     out: Path, updated: list[tuple[int, str]], preview_dir: Path | None,
-    *, preview: bool, pdf: bool, dpi: int | None, trim_pdf: bool = False,
+    *, preview: bool, pdf: bool, dpi: int | None, project_dir: Path | None = None, trim_pdf: bool = False,
 ) -> None:
     if not (preview or pdf or dpi) or not updated:
         return
     pdir = preview_dir or (out.parent / "previews")
     pdf_out = out.with_suffix(".pdf") if pdf else None
     export_outputs(out, pdir if (preview or dpi) else None, updated,
-                   preview=preview, pdf_path=pdf_out, dpi=dpi, trim_pdf=trim_pdf)
+                   preview=preview, pdf_path=pdf_out, dpi=dpi, trim_pdf=trim_pdf, project_dir=project_dir)
     if pdf_out:
         print(f"[export] PDF -> {pdf_out}")
     if preview or dpi:
@@ -103,7 +103,7 @@ def run_deck(
             save_atomic(prs, out)
         print(f"[refresh] Replaced {count} image(s) in {out} | slides: {', '.join(sid for _, sid in updated) or 'none'}")
         export_targets = updated or list_slides(out, target_ids=target_ids)
-        _maybe_export(out, export_targets, preview_dir, preview=args.preview, pdf=args.pdf, dpi=args.dpi, trim_pdf=bool(target_ids))
+        _maybe_export(out, export_targets, preview_dir, preview=args.preview, pdf=args.pdf, dpi=args.dpi, project_dir=project_dir, trim_pdf=bool(target_ids))
         return out
 
     tpl = Path(template)
@@ -117,7 +117,7 @@ def run_deck(
     )
     mode = "fresh" if fresh_build else "incremental"
     print(f"[deck] Saved ({mode}) -> {out} | updated: {', '.join(sid for _, sid in updated)}")
-    _maybe_export(out, updated, preview_dir, preview=args.preview, pdf=args.pdf, dpi=args.dpi, trim_pdf=bool(target_ids))
+    _maybe_export(out, updated, preview_dir, preview=args.preview, pdf=args.pdf, dpi=args.dpi, project_dir=project_dir, trim_pdf=bool(target_ids))
     return out
 
 
@@ -163,6 +163,7 @@ def main(argv: list[str] | None = None) -> None:
     # 3) export
     p_exp = sub.add_parser("export", help="Read-only export of vector PDF (full-res bitmaps) and/or PNGs")
     p_exp.add_argument("pptx", type=Path)
+    p_exp.add_argument("--project-dir", type=Path, help="Base directory for native PDF panels")
     p_exp.add_argument("--slides", help="Comma-separated slide IDs (default: all)")
     p_exp.add_argument("--preview", action="store_true")
     p_exp.add_argument("--pdf", action="store_true")
@@ -197,7 +198,7 @@ def main(argv: list[str] | None = None) -> None:
             target_ids=_parse_ids(args.slides), fresh=args.fresh, reset_slide=args.reset_slide,
         )
         print(f"[deck] Saved ({'fresh' if fresh_build else 'incremental'}) -> {out} | updated: {', '.join(sid for _, sid in updated)}")
-        _maybe_export(out, updated, None, preview=args.preview, pdf=args.pdf, dpi=args.dpi, trim_pdf=bool(_parse_ids(args.slides)))
+        _maybe_export(out, updated, None, preview=args.preview, pdf=args.pdf, dpi=args.dpi, project_dir=project_dir, trim_pdf=bool(_parse_ids(args.slides)))
         return
 
     if args.cmd == "refresh":
@@ -218,18 +219,19 @@ def main(argv: list[str] | None = None) -> None:
             save_atomic(prs, pptx_path)
         print(f"[refresh] Replaced {count} image(s) in {pptx_path} | slides: {', '.join(sid for _, sid in updated) or 'none'}")
         export_targets = updated or list_slides(pptx_path, target_ids=target_ids)
-        _maybe_export(pptx_path, export_targets, None, preview=args.preview, pdf=args.pdf, dpi=args.dpi, trim_pdf=bool(target_ids))
+        _maybe_export(pptx_path, export_targets, None, preview=args.preview, pdf=args.pdf, dpi=args.dpi, project_dir=project_dir, trim_pdf=bool(target_ids))
         return
 
     if args.cmd == "export":
         pptx_path = args.pptx.resolve()
+        project_dir = args.project_dir
         if not pptx_path.exists():
             raise SystemExit(f"PPTX not found: {pptx_path}")
         if not (args.preview or args.pdf or args.dpi):
             args.preview = True
         target_ids = _parse_ids(args.slides)
         slides = list_slides(pptx_path, target_ids=target_ids)
-        _maybe_export(pptx_path, slides, args.out_dir, preview=args.preview, pdf=args.pdf, dpi=args.dpi, trim_pdf=bool(target_ids))
+        _maybe_export(pptx_path, slides, args.out_dir, preview=args.preview, pdf=args.pdf, dpi=args.dpi, project_dir=project_dir, trim_pdf=bool(target_ids))
         return
 
     if args.cmd == "inspect":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import re
 from pathlib import Path
@@ -31,6 +32,34 @@ def next_media_partname(package, ext: str) -> PackURI:
         n += 1
 
 
+def pdf_stamp(data: bytes) -> bytes:
+    return hashlib.sha256(data).hexdigest().encode("ascii")
+
+
+def picture_source(path: Path, width_emu: int):
+    """Render PDF panels at 300 dpi at their placed size. Regular images pass through."""
+    if path.suffix.lower() != ".pdf":
+        return str(path)
+    import fitz
+    from PIL.PngImagePlugin import PngInfo
+
+    data = path.read_bytes()
+    with fitz.open("pdf", data) as doc:
+        if doc.needs_pass or len(doc) != 1 or doc[0].rotation:
+            raise ValueError(f"Expected one unrotated, unlocked PDF page: {path}")
+        page = doc[0]
+        zoom = width_emu / EMU_PER_INCH * 300 / page.rect.width
+        pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=True)
+        info = PngInfo()
+        info.add_text("scideck-pdf", pdf_stamp(data).decode("ascii"))
+        buf = io.BytesIO()
+        # Decode MuPDF's PNG to obtain straight (not premultiplied) alpha.
+        with Image.open(io.BytesIO(pix.tobytes("png"))) as im:
+            im.save(buf, "PNG", dpi=(300, 300), pnginfo=info)
+        buf.seek(0)
+        return buf
+
+
 def render_svg_fallback_png(svg_path: Path, width_emu: int) -> bytes:
     import fitz
 
@@ -45,7 +74,7 @@ def render_svg_fallback_png(svg_path: Path, width_emu: int) -> bytes:
 
 
 def image_natural_size(img_path: Path) -> tuple[float, float]:
-    if img_path.suffix.lower() == ".svg":
+    if img_path.suffix.lower() in (".svg", ".pdf"):
         import fitz
 
         with fitz.open(str(img_path)) as doc:
@@ -86,10 +115,11 @@ def get_svg_rid(blip) -> str | None:
 
 def add_svg_picture(slide, svg_path: Path, left, top, width, height):
     """Embed native vector SVG with an OOXML-required fallback PNG."""
+    svg_bytes = svg_path.read_bytes()
     png_bytes = render_svg_fallback_png(svg_path, int(width))
     shp = slide.shapes.add_picture(io.BytesIO(png_bytes), left, top, width, height)
     package = slide.part.package
-    svg_part = Part(next_media_partname(package, "svg"), "image/svg+xml", package, blob=svg_path.read_bytes())
+    svg_part = Part(next_media_partname(package, "svg"), "image/svg+xml", package, blob=svg_bytes)
     r_id = slide.part.relate_to(svg_part, RT.IMAGE)
     set_svg_ext(shp._element.blipFill.blip, r_id)
     return shp

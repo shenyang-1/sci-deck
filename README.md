@@ -53,6 +53,9 @@ run_deck("template.pptx", "out.pptx", [("fig1", build_fig)], project_dir=Path(".
 
 - **单位约定**：坐标与框尺寸默认 `mm`（也支持 `unit="pt"`）；字号与线宽始终用 `pt`。
 - **原生上下标与符号**：所有文本自动解析 `^{19}F R_{1\rho}`、`^{1}H`、`D_{2}O`、`p_{B}`、`\Delta{}G`、`\rightleftharpoons` 为可编辑 OpenXML 上下标。
+- **单页 PDF 素材**：将原图保存在项目内，例如 `raw_panels/plot.pdf`。调用 `ctx.pic("raw_panels/plot.pdf", 15, 20, w=87)` 即可。PPT 内只嵌入按排版尺寸生成的 300 DPI PNG 预览。旧版 PDF 素材首次使用时执行一次 refresh 即可迁移。普通 SVG 素材仍按 SVG 嵌入。使用未加密且页面未旋转的单页 PDF。透明背景由原图决定。
+  - 同名换图后执行 `python -m sci_deck refresh layout/Fig.pptx --pdf`。只改了排版则用 `python -m sci_deck export layout/Fig.pptx --pdf`。在 PPT 所在目录或上一级解析相对路径，也可指定 `--project-dir`。
+  - `--pdf` 和 `--dpi` 核对预览中记录的原图指纹与位置，直接使用原 PDF。检查日志的回填数量。源图缺失、版本不同、旋转、组合、对象复用或不能唯一定位时保留 Office 结果。独立 PPT 仍能显示，`pull` 只能取回预览。归档时保留原图目录。
 - **PDF 高清位图回填**：导出 `--pdf` / `--dpi` 时，自动用 PyMuPDF 将 `.pptx` 中的原始高分位图（含裁切图）原位回填进 PDF，绕过 Windows PowerPoint 导出 PDF 的 `200 DPI` 降采样，并自动清理孤立副本流（旋转/翻转/特效图保守跳过）。
 - **原子写入**：所有写操作均经 `.tmp.pptx` 原子替换，遇 PowerPoint 文件占用给出明确提示而不破坏原稿。
 - **可选绘图样式**：`from sci_deck import mpl_style` 提供汇报用 Nature/JACS 风格起点，与核心 PPTX 引擎解耦。
