@@ -1,4 +1,4 @@
-"""Minimal Stage-1 demo figure script using shared journal_style."""
+"""Example presentation panels using sci_deck.mpl_style."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def plot_context_bar(rows: list[dict]) -> None:
     ax.set_xlabel("Population (%)")
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, 1.15), ncol=3, handlelength=1.2)
     js.clean_axes(ax)
-    js.save_fig(fig, ROOT / "build" / "figs" / "demo_context_bar")
+    js.save_fig(fig, ROOT / "build" / "figs" / "demo_context_bar", formats=("png",))
     plt.close(fig)
 
 
@@ -63,7 +63,7 @@ def plot_dg_scatter(rows: list[dict]) -> None:
     ax.set_xlabel(r"$\Delta G_{\mathrm{NMR}}$ (kcal/mol)")
     ax.set_ylabel(r"$\Delta G_{\mathrm{MD}}$ (kcal/mol)")
     js.clean_axes(ax)
-    js.save_fig(fig, ROOT / "build" / "figs" / "demo_dg_scatter")
+    js.save_fig(fig, ROOT / "build" / "figs" / "demo_dg_scatter", formats=("pdf",))
     plt.close(fig)
 
 

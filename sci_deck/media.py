@@ -133,6 +133,17 @@ def source_tag(img_path: Path, project_dir: Path) -> str:
     return f"scideck:src={rel}"
 
 
+def resolve_source(src: Path, project_dir: Path) -> Path | None:
+    """Slide assets normally live beside the deck or one directory above it."""
+    if src.is_absolute():
+        return src if src.is_file() else None
+    for root in (project_dir, project_dir.parent):
+        candidate = (root / src).resolve()
+        if candidate.is_file() and (src.suffix.lower() != ".pdf" or candidate.is_relative_to(root.resolve())):
+            return candidate
+    return None
+
+
 def slide_id_of(slide, fallback_idx: int) -> str:
     for sh in slide.shapes:
         if sh.name.startswith("scideck:"):

@@ -10,7 +10,7 @@ import fitz
 from pptx import Presentation
 from pptx.oxml.ns import qn
 
-from .media import get_svg_rid, pdf_stamp
+from .media import get_svg_rid, pdf_stamp, resolve_source
 
 
 def _pictures(slide, root):
@@ -34,11 +34,8 @@ def _pictures(slide, root):
         if src.anchor or ".." in src.parts:
             print(f"[warn] Use a project-relative PDF path: {src}")
             continue
-        for base in (root, root.parent):
-            source = base / src
-            if source.is_file() and source.resolve().is_relative_to(base):
-                break
-        else:
+        source = resolve_source(src, root)
+        if source is None:
             print(f"[warn] PDF source missing: {src}. Keeping PowerPoint preview.")
             continue
         props = pic.spPr
@@ -77,14 +74,24 @@ def restore_pdf_vector_images(pptx_path: Path, pdf_path: Path, *, project_dir=No
     """Replace uniquely matched PDF preview images in a freshly exported PDF."""
     root = Path(project_dir or pptx_path.parent).resolve()
     prs = Presentation(str(pptx_path))
+    # Count all linked panels before filtering, including pictures inside groups.
+    total = sum(
+        desc.startswith("scideck:src=") and desc.lower().endswith(".pdf")
+        for slide in prs.slides
+        for desc in slide._element.xpath(".//p:pic/p:nvPicPr/p:cNvPr/@descr")
+    )
+    if not total:
+        return 0
     pages = [list(_pictures(slide, root)) for slide in prs.slides]
     if not any(pages):
+        print(f"[export] Restored 0/{total} native vector panel(s).")
         return 0
     jobs = []
     with tempfile.TemporaryDirectory(dir=pdf_path.parent) as folder:
         tmp = Path(folder) / "restored.pdf"
         with fitz.open(pdf_path) as doc:
             if len(doc) != len(pages):
+                print(f"[warn] Page count mismatch. Restored 0/{total} native vector panel(s).")
                 return 0
             counts = Counter(i["xref"] for page in doc for i in page.get_image_info(xrefs=True))
             for page, pics in zip(doc, pages):
@@ -122,7 +129,6 @@ def restore_pdf_vector_images(pptx_path: Path, pdf_path: Path, *, project_dir=No
                 # PDF images occupy a unit square before the Office placement transform.
                 doc.xref_set_key(ref, "Matrix", f"[{1/r.width:.14f} 0 0 {1/r.height:.14f} 0 0]")
                 replaced += 1
-            total = sum(map(len, pages))
             print(f"[export] Restored {replaced}/{total} native vector panel(s).")
             if not replaced:
                 return 0

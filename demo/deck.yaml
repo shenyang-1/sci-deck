@@ -14,12 +14,12 @@ slides:
         image: "build/figs/demo_context_bar.png"
         caption: "p_{B} = 17.4 \\pm 0.8%  \\cdot  \\tau_{ex} = 14.3 \\mu{}s"
       - label: "Free-Energy Benchmark (NMR vs MD)"
-        image: "build/figs/demo_dg_scatter.png"
+        image: "build/figs/demo_dg_scatter.pdf"
         caption: "\\Delta{}G_{MD} reproduces sign across flanking contexts"
     note: "示例演讲者备注：页面仅保留核心结论与证据，背景解释放在口述。"
 
   - id: S2
-    title: "Stage 1 增量更新与原语验证（top-bottom）"
+    title: "Sequence Context and Structural Evidence"
     layout: top-bottom
     ratios: [0.58, 0.42]
     divider: true

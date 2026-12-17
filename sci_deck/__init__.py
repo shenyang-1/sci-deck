@@ -6,7 +6,6 @@ from .deck import export_layout_json, refresh_images_in_pptx
 from .export import export_outputs, restore_pdf_raster_images
 from .media import pull_images_from_pptx
 from .text import DEFAULT_THEME, parse_rich_text, rgb, write_rich_text
-
 from .vector import restore_pdf_vector_images
 
 __all__ = [

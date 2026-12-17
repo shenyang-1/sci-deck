@@ -19,6 +19,7 @@ from .canvas import SlideCanvas, render_spec_slide
 from .media import (
     get_svg_rid,
     picture_source,
+    resolve_source,
     image_natural_size,
     next_media_partname,
     render_svg_fallback_png,
@@ -131,31 +132,41 @@ def build_slides(
             slide = prs.slides.add_slide(resolve_layout(prs, l_spec) if l_spec is not None else default_layout)
             idx = len(prs.slides)
         title_el = slide.shapes.title._element if slide.shapes.title is not None else None
+        # Remember manual layers by the number of generated shapes below them.
+        manual = {}
+        removed = 0
+        old_media = set()
         for sh in list(slide.shapes):
-            if sh._element is title_el:
+            el = sh._element
+            if el is title_el or (not reset_slide and not sh.name.startswith("scideck:")):
+                manual[el] = removed
                 continue
-            if reset_slide or sh.name.startswith("scideck:"):
-                sh._element.getparent().remove(sh._element)
+            old_media.update(el.xpath(".//@r:embed"))
+            el.getparent().remove(el)
+            removed += 1
+        for rid in old_media:
+            _drop_rel_if_unused(slide, rid)
         ctx = SlideCanvas(prs, slide, sid, project_dir, merged_theme, unit=unit)
         if callable(handler):
             handler(ctx)
         else:
             render_spec_slide(ctx, handler)
+        if removed and manual:
+            generated = [sh._element for sh in slide.shapes if sh._element not in manual]
+            if generated:
+                top = generated[-1]
+                for el, below in manual.items():
+                    if below == removed or below >= len(generated):
+                        top.addnext(el)
+                        top = el
+                    elif below:
+                        generated[below].addprevious(el)
         updated.append((idx, sid))
 
+    if target_ids is not None and not updated:
+        raise SystemExit(f"No matching slides: {', '.join(sorted(target_ids))}")
     save_atomic(prs, output)
     return updated, fresh_build
-
-
-def _resolve_linked_source(raw_src: str, project_dir: Path) -> Path | None:
-    p = Path(raw_src)
-    if p.is_absolute():
-        return p if p.exists() else None
-    for base in (project_dir, project_dir.parent):
-        cand = (base / p).resolve()
-        if cand.exists():
-            return cand
-    return None
 
 
 def _drop_rel_if_unused(slide, r_id: str | None) -> None:
@@ -183,7 +194,7 @@ def refresh_images_in_pptx(
             if not descr.startswith("scideck:src="):
                 continue
             raw_src = descr[len("scideck:src="):].strip()
-            src_path = _resolve_linked_source(raw_src, project_dir)
+            src_path = resolve_source(Path(raw_src), project_dir)
             if src_path is None:
                 print(f"[warn] Linked image missing, skipped: {(project_dir / raw_src).resolve()}")
                 continue

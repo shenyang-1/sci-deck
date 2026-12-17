@@ -171,40 +171,33 @@ def export_outputs(
     trim_pdf: bool = False, project_dir: Path | None = None,
 ) -> None:
     helper = Path(__file__).resolve().parent / "export_com.ps1"
-    if dpi is not None:
-        import fitz
-
-        target_pdf = pdf_path or Path(tempfile.gettempdir()) / f"scideck_{pptx_path.stem}_{os.getpid()}.pdf"
-        cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper),
-               "-PptxPath", str(pptx_path), "-PdfPath", str(target_pdf)]
-        subprocess.run(cmd, check=True)
-        restore_pdf_vector_images(pptx_path, target_pdf, project_dir=project_dir)
-        restored = restore_pdf_raster_images(pptx_path, target_pdf)
-        if restored:
-            print(f"[export] Restored {restored} full-res raster image(s) in PDF")
-        if out_dir is not None:
-            out_dir.mkdir(parents=True, exist_ok=True)
-            with fitz.open(str(target_pdf)) as doc:
-                for idx, sid in updated:
-                    pix = doc[idx - 1].get_pixmap(dpi=dpi, alpha=False)
-                    pix.save(str(out_dir / f"{idx:02d}_{sid}_{dpi}dpi.png"))
-        if pdf_path is not None and trim_pdf and updated:
-            _trim_pdf_pages(pdf_path, [idx for idx, _ in updated])
-        if pdf_path is None:
-            target_pdf.unlink(missing_ok=True)
-        return
-
-    cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper), "-PptxPath", str(pptx_path)]
-    if pdf_path is not None:
-        cmd += ["-PdfPath", str(pdf_path)]
-    if preview and out_dir is not None and updated:
+    target = pdf_path
+    if dpi and target is None:
+        target = Path(tempfile.gettempdir()) / f"scideck_{pptx_path.stem}_{os.getpid()}.pdf"
+    cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper),
+           "-PptxPath", str(pptx_path)]
+    if target:
+        cmd += ["-PdfPath", str(target.resolve())]
+    if preview and out_dir and updated:
         specs = ",".join(f"{idx}:{sid}" for idx, sid in updated)
         cmd += ["-OutDir", str(out_dir.resolve()), "-Specs", specs]
     subprocess.run(cmd, check=True)
-    if pdf_path is not None and pdf_path.exists():
-        restore_pdf_vector_images(pptx_path, pdf_path, project_dir=project_dir)
-        restored = restore_pdf_raster_images(pptx_path, pdf_path)
-        if restored:
-            print(f"[export] Restored {restored} full-res raster image(s) in PDF")
-        if trim_pdf and updated:
-            _trim_pdf_pages(pdf_path, [idx for idx, _ in updated])
+    if target is None:
+        return
+
+    restore_pdf_vector_images(pptx_path, target, project_dir=project_dir)
+    restored = restore_pdf_raster_images(pptx_path, target)
+    if restored:
+        print(f"[export] Restored {restored} full-res raster image(s) in PDF")
+    if dpi and out_dir:
+        import fitz
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with fitz.open(target) as doc:
+            for idx, sid in updated:
+                pix = doc[idx - 1].get_pixmap(dpi=dpi, alpha=False)
+                pix.save(str(out_dir / f"{idx:02d}_{sid}_{dpi}dpi.png"))
+    if pdf_path is None:
+        target.unlink(missing_ok=True)
+    elif trim_pdf and updated:
+        _trim_pdf_pages(target, [idx for idx, _ in updated])

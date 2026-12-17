@@ -57,7 +57,7 @@ def test_vector_restores_stroke_and_keeps_overlay(tmp_path):
 
 
 @pytest.mark.parametrize("reason", ["stale", "shared", "missing", "broken", "moved", "rotated"])
-def test_vector_skips_unsafe_replacement(tmp_path, reason):
+def test_vector_skips_unsafe_replacement(tmp_path, reason, capsys):
     from sci_deck import restore_pdf_vector_images
 
     pptx, pdf = _fixture(tmp_path, shared=reason == "shared")
@@ -77,7 +77,22 @@ def test_vector_skips_unsafe_replacement(tmp_path, reason):
         prs.save(pptx)
     before = pdf.read_bytes()
     assert restore_pdf_vector_images(pptx, pdf) == 0
+    assert "Restored 0/1" in capsys.readouterr().out
     assert pdf.read_bytes() == before
+
+
+def test_restore_total_includes_grouped_panel(tmp_path, capsys):
+    from sci_deck import restore_pdf_vector_images
+
+    pptx, pdf = _fixture(tmp_path)
+    prs = Presentation(pptx)
+    slide = prs.slides[0]
+    ctx = SlideCanvas(prs, slide, "demo", tmp_path, DEFAULT_THEME, unit="pt")
+    grouped = ctx.pic("panel.pdf", 180, 36, w=72, role="grouped")
+    slide.shapes.add_group_shape([grouped])
+    prs.save(pptx)
+    assert restore_pdf_vector_images(pptx, pdf) == 1
+    assert "Restored 1/2" in capsys.readouterr().out
 
 
 def test_cropped_preview_retains_office_clip(tmp_path):
@@ -105,8 +120,10 @@ def test_export_restores_before_render(tmp_path, monkeypatch, dpi):
     from sci_deck import export_outputs
 
     pptx, pdf = _fixture(tmp_path)
-    monkeypatch.setattr("sci_deck.export.subprocess.run", lambda *args, **kwargs: None)
-    export_outputs(pptx, tmp_path, [(1, "demo")], pdf_path=pdf, dpi=dpi)
+    commands = []
+    monkeypatch.setattr("sci_deck.export.subprocess.run", lambda cmd, check: commands.append(cmd))
+    export_outputs(pptx, tmp_path, [(1, "demo")], pdf_path=pdf, dpi=dpi, preview=True)
+    assert len(commands) == 1 and "-Specs" in commands[0] and "-PdfPath" in commands[0]
     with fitz.open(pdf) as doc:
         assert doc[0].get_drawings()[-2]["width"] == pytest.approx(0.45, abs=0.001)
         if dpi:
