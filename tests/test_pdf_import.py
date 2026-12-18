@@ -66,7 +66,7 @@ def test_reject_multipage_panel(tmp_path):
     assert len(ctx.slide.shapes) == 0
 
 
-def test_refresh_migrates_legacy_previews_without_affecting_svg(tmp_path):
+def test_pull_and_refresh_legacy_svg(tmp_path):
     from sci_deck.export import _extract_pptx_raster_pics
 
     ctx = _canvas(tmp_path)
@@ -74,13 +74,29 @@ def test_refresh_migrates_legacy_previews_without_affecting_svg(tmp_path):
     (tmp_path / "other.svg").write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" width="144" height="72">'
         '<rect width="144" height="72" fill="blue"/></svg>')
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+    from pptx.opc.package import Part
+    from pptx.opc.packuri import PackURI
+    from pptx.oxml import parse_xml
+    from sci_deck.media import SVG_EXT_URI, pull_images_from_pptx
+
     legacy = ctx.pic("other.svg", 0, 0, w=80)
-    legacy._element.nvPicPr.cNvPr.set("descr", "scideck:src=panel.pdf")
-    ctx.pic("other.svg", 0, 50, w=80)
+    data = (tmp_path / "other.svg").read_bytes()
+    part = Part(PackURI("/ppt/media/old.svg"), "image/svg+xml", legacy.part.package, data)
+    rid = legacy.part.relate_to(part, RT.IMAGE)
+    legacy._element.blipFill.blip.append(parse_xml(
+        '<a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+        'xmlns:s="http://schemas.microsoft.com/office/drawing/2016/SVG/main">'
+        f'<a:ext uri="{SVG_EXT_URI}"><s:svgBlip r:embed="{rid}"/></a:ext></a:extLst>'))
+    old = tmp_path / "old.pptx"
+    ctx.prs.save(old)
+    assert pull_images_from_pptx(old, tmp_path / "pull")[0].read_bytes() == data
+    ctx.pic("panel.pdf", 0, 50, w=80)
     refresh_images_in_pptx(ctx.prs, tmp_path)
     out = tmp_path / "migrated.pptx"
     ctx.prs.save(out)
     first, second = Presentation(out).slides[0].shapes
-    _previews(first)
-    assert get_svg_rid(second._element.blipFill.blip)
+    _previews(second)
+    assert get_svg_rid(first._element.blipFill.blip) is None
     assert _extract_pptx_raster_pics(out) == [[]]

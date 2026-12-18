@@ -1,4 +1,4 @@
-"""Media helpers: natural sizing, native OOXML SVG embedding, source tagging, and image pulling."""
+"""Media helpers: natural sizing, vector previews, source tagging, and image pulling."""
 
 from __future__ import annotations
 
@@ -9,27 +9,21 @@ from pathlib import Path
 
 from PIL import Image
 from pptx import Presentation
-from pptx.opc.constants import RELATIONSHIP_TYPE as RT
-from pptx.opc.package import Part
-from pptx.opc.packuri import PackURI
-from pptx.oxml import parse_xml
 from pptx.oxml.ns import qn
-from pptx.oxml.xmlchemy import OxmlElement
 
 EMU_PER_INCH = 914400.0
 SVG_EXT_URI = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}"
-ASVG_NS = "http://schemas.microsoft.com/office/drawing/2016/SVG/main"
-REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+VECTOR_TYPES = (".pdf", ".svg")
 
 
-def next_media_partname(package, ext: str) -> PackURI:
-    existing = {str(p.partname).lower() for p in package.iter_parts()}
-    n = 1
-    while True:
-        cand = f"/ppt/media/image{n}.{ext.lstrip('.')}"
-        if cand.lower() not in existing:
-            return PackURI(cand)
-        n += 1
+def panel_pdf(path: Path, data: bytes):
+    """Open a PDF panel, converting SVG in memory only."""
+    import fitz
+
+    if path.suffix.lower() == ".svg":
+        with fitz.open("svg", data) as svg:
+            data = svg.convert_to_pdf()
+    return fitz.open("pdf", data)
 
 
 def pdf_stamp(data: bytes) -> bytes:
@@ -37,14 +31,14 @@ def pdf_stamp(data: bytes) -> bytes:
 
 
 def picture_source(path: Path, width_emu: int):
-    """Render PDF panels at 300 dpi at their placed size. Regular images pass through."""
-    if path.suffix.lower() != ".pdf":
+    """Render vector panels at 300 dpi at their placed size. Regular images pass through."""
+    if path.suffix.lower() not in VECTOR_TYPES:
         return str(path)
     import fitz
     from PIL.PngImagePlugin import PngInfo
 
     data = path.read_bytes()
-    with fitz.open("pdf", data) as doc:
+    with panel_pdf(path, data) as doc:
         if doc.needs_pass or len(doc) != 1 or doc[0].rotation:
             raise ValueError(f"Expected one unrotated, unlocked PDF page: {path}")
         page = doc[0]
@@ -60,21 +54,8 @@ def picture_source(path: Path, width_emu: int):
         return buf
 
 
-def render_svg_fallback_png(svg_path: Path, width_emu: int) -> bytes:
-    import fitz
-
-    with fitz.open(str(svg_path)) as doc:
-        page = doc[0]
-        target_w_in = max(width_emu / EMU_PER_INCH, 0.25)
-        zoom = min(
-            max((target_w_in * 300.0) / max(page.rect.width, 1.0), 2.0),
-            2400.0 / max(page.rect.width, page.rect.height, 1.0),
-        )
-        return page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=True).tobytes("png")
-
-
 def image_natural_size(img_path: Path) -> tuple[float, float]:
-    if img_path.suffix.lower() in (".svg", ".pdf"):
+    if img_path.suffix.lower() in VECTOR_TYPES:
         import fitz
 
         with fitz.open(str(img_path)) as doc:
@@ -83,22 +64,12 @@ def image_natural_size(img_path: Path) -> tuple[float, float]:
         return float(im.size[0]), float(im.size[1])
 
 
-def set_svg_ext(blip, svg_r_id: str | None) -> None:
+def remove_svg_ext(blip) -> None:
     ext_lst = blip.find(qn("a:extLst"))
     if ext_lst is not None:
         for ext in list(ext_lst):
             if ext.get("uri") == SVG_EXT_URI:
                 ext_lst.remove(ext)
-    if svg_r_id is None:
-        return
-    if ext_lst is None:
-        ext_lst = OxmlElement("a:extLst")
-        blip.append(ext_lst)
-    ext_lst.append(parse_xml(
-        f'<a:ext xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" uri="{SVG_EXT_URI}">'
-        f'<asvg:svgBlip xmlns:asvg="{ASVG_NS}" xmlns:r="{REL_NS}" r:embed="{svg_r_id}"/>'
-        f'</a:ext>'
-    ))
 
 
 def get_svg_rid(blip) -> str | None:
@@ -111,18 +82,6 @@ def get_svg_rid(blip) -> str | None:
                 if child.tag.endswith("svgBlip"):
                     return child.get(qn("r:embed"))
     return None
-
-
-def add_svg_picture(slide, svg_path: Path, left, top, width, height):
-    """Embed native vector SVG with an OOXML-required fallback PNG."""
-    svg_bytes = svg_path.read_bytes()
-    png_bytes = render_svg_fallback_png(svg_path, int(width))
-    shp = slide.shapes.add_picture(io.BytesIO(png_bytes), left, top, width, height)
-    package = slide.part.package
-    svg_part = Part(next_media_partname(package, "svg"), "image/svg+xml", package, blob=svg_bytes)
-    r_id = slide.part.relate_to(svg_part, RT.IMAGE)
-    set_svg_ext(shp._element.blipFill.blip, r_id)
-    return shp
 
 
 def source_tag(img_path: Path, project_dir: Path) -> str:
@@ -139,7 +98,7 @@ def resolve_source(src: Path, project_dir: Path) -> Path | None:
         return src if src.is_file() else None
     for root in (project_dir, project_dir.parent):
         candidate = (root / src).resolve()
-        if candidate.is_file() and (src.suffix.lower() != ".pdf" or candidate.is_relative_to(root.resolve())):
+        if candidate.is_file() and (src.suffix.lower() not in VECTOR_TYPES or candidate.is_relative_to(root.resolve())):
             return candidate
     return None
 

@@ -29,26 +29,24 @@ def _parse_ids(raw: str | None) -> set[str] | None:
 
 
 def _maybe_export(
-    out: Path, updated: list[tuple[int, str]], preview_dir: Path | None,
+    out: Path, updated: list[tuple[int, str]],
     args: argparse.Namespace, project_dir: Path | None,
 ) -> None:
-    preview, pdf, dpi = args.preview, args.pdf, args.dpi
-    if not (preview or pdf or dpi) or not updated:
+    if not (args.pdf or args.dpi) or not updated:
         return
-    pdir = preview_dir or (out.parent / "previews")
-    pdf_out = out.with_suffix(".pdf") if pdf else None
-    export_outputs(out, pdir if (preview or dpi) else None, updated,
-                   preview=preview, pdf_path=pdf_out, dpi=dpi, trim_pdf=bool(args.slides), project_dir=project_dir)
+    png_dir = args.out_dir or out.parent
+    pdf_out = out.with_suffix(".pdf") if args.pdf else None
+    export_outputs(out, png_dir, updated, pdf_path=pdf_out, dpi=args.dpi,
+                   trim_pdf=bool(args.slides), project_dir=project_dir)
     if pdf_out:
         print(f"[export] PDF -> {pdf_out}")
-    if preview or dpi:
-        kinds = [name for name, enabled in [("preview", preview), (f"{dpi} dpi", dpi)] if enabled]
-        print(f"[preview] Exported {len(updated)} slide(s) ({', '.join(kinds)}) -> {pdir}")
+    if args.dpi:
+        print(f"[export] {len(updated)} PNG(s) at {args.dpi} dpi -> {png_dir}")
 
 
 def _export_options(parser):
     parser.add_argument("--slides", help="Comma-separated slide IDs")
-    parser.add_argument("--preview", action="store_true", help="Export PowerPoint PNG previews")
+    parser.add_argument("--out-dir", type=Path, help="PNG directory (default: next to PPTX)")
     parser.add_argument("--pdf", action="store_true", help="Export PDF with native panels and full-res bitmaps")
     parser.add_argument("--dpi", type=int, help="Render PNGs from the restored PDF at this DPI")
 
@@ -61,7 +59,7 @@ def _build_options(parser):
     parser.add_argument("--output", type=Path, help="Override the output PPTX path")
 
 
-def _refresh(out, project_dir, args, preview_dir=None):
+def _refresh(out, project_dir, args):
     if not out.exists():
         raise SystemExit(f"PPTX not found: {out}")
     ids = _parse_ids(args.slides)
@@ -70,10 +68,10 @@ def _refresh(out, project_dir, args, preview_dir=None):
     if count:
         save_atomic(prs, out)
     print(f"[refresh] Replaced {count} image(s) in {out} | slides: {', '.join(sid for _, sid in updated) or 'none'}")
-    _maybe_export(out, updated or list_slides(out, ids), preview_dir, args, project_dir)
+    _maybe_export(out, updated or list_slides(out, ids), args, project_dir)
 
 
-def _build(template, out, slides, project_dir, args, *, layout, theme, unit, preview_dir=None):
+def _build(template, out, slides, project_dir, args, *, layout, theme, unit):
     tpl = (project_dir / template).resolve()
     updated, fresh = build_slides(
         tpl, out, slides, project_dir=project_dir, layout=layout, theme=theme, unit=unit,
@@ -81,7 +79,7 @@ def _build(template, out, slides, project_dir, args, *, layout, theme, unit, pre
     )
     mode = "fresh" if fresh else "incremental"
     print(f"[deck] Saved ({mode}) -> {out} | updated: {', '.join(sid for _, sid in updated)}")
-    _maybe_export(out, updated, preview_dir, args, project_dir)
+    _maybe_export(out, updated, args, project_dir)
     return out
 
 
@@ -95,7 +93,6 @@ def run_deck(
     theme: dict | None = None,
     unit: str = "mm",
     figs_dir: Path | None = None,
-    preview_dir: Path | None = None,
     cli_args: list[str] | None = None,
 ) -> Path:
     """Ergonomic single-script runner for Python deck/figure scripts."""
@@ -126,10 +123,10 @@ def run_deck(
         run_fig_scripts(project_dir, args.figs, figs_dir=figs_dir)
 
     if args.refresh_images:
-        _refresh(out, project_dir, args, preview_dir)
+        _refresh(out, project_dir, args)
         return out
     return _build(template, out, slides, project_dir, args, layout=layout, theme=theme,
-                  unit=unit, preview_dir=preview_dir)
+                  unit=unit)
 
 
 def _load_yaml_target(yaml_path: Path):
@@ -162,7 +159,6 @@ def main(argv: list[str] | None = None) -> None:
     p_exp.add_argument("pptx", type=Path)
     p_exp.add_argument("--project-dir", type=Path, help="Base directory for native PDF panels")
     _export_options(p_exp)
-    p_exp.add_argument("--out-dir", type=Path, default=None, help="Output directory for PNG previews")
 
     # 4) inspect
     p_ins = sub.add_parser("inspect", help="Read-only export of all shapes' coordinates, text, and managed status")
@@ -205,11 +201,11 @@ def main(argv: list[str] | None = None) -> None:
         project_dir = args.project_dir
         if not pptx_path.exists():
             raise SystemExit(f"PPTX not found: {pptx_path}")
-        if not (args.preview or args.pdf or args.dpi):
-            args.preview = True
+        if not args.dpi:
+            args.pdf = True
         target_ids = _parse_ids(args.slides)
         slides = list_slides(pptx_path, target_ids=target_ids)
-        _maybe_export(pptx_path, slides, args.out_dir, args, project_dir)
+        _maybe_export(pptx_path, slides, args, project_dir)
         return
 
     if args.cmd == "inspect":

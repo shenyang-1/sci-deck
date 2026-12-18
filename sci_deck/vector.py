@@ -1,4 +1,4 @@
-"""Native single-page PDF panels for PowerPoint PDF exports."""
+"""Restore linked vector panels in PowerPoint PDF exports."""
 from __future__ import annotations
 
 import os
@@ -10,7 +10,7 @@ import fitz
 from pptx import Presentation
 from pptx.oxml.ns import qn
 
-from .media import get_svg_rid, pdf_stamp, resolve_source
+from .media import VECTOR_TYPES, get_svg_rid, panel_pdf, pdf_stamp, resolve_source
 
 
 def _pictures(slide, root):
@@ -26,17 +26,17 @@ def _pictures(slide, root):
         if not desc.startswith("scideck:src="):
             continue
         src = Path(desc.removeprefix("scideck:src="))
-        if src.suffix.lower() != ".pdf":
+        if src.suffix.lower() not in VECTOR_TYPES:
             continue
         if get_svg_rid(blip):
-            print(f"[warn] Legacy PDF preview: {src}. Run refresh before export.")
+            print(f"[warn] Legacy SVG embedding: {src}. Run refresh before export.")
             continue
         if src.anchor or ".." in src.parts:
-            print(f"[warn] Use a project-relative PDF path: {src}")
+            print(f"[warn] Use a project-relative panel path: {src}")
             continue
         source = resolve_source(src, root)
         if source is None:
-            print(f"[warn] PDF source missing: {src}. Keeping PowerPoint preview.")
+            print(f"[warn] Panel source missing: {src}. Keeping PowerPoint preview.")
             continue
         props = pic.spPr
         xf = props.find(qn("a:xfrm"))
@@ -66,7 +66,7 @@ def _slots(page, counts):
         if not ref or counts[ref] != 1:
             continue
         a, b, c, d, x, y = info["transform"]
-        if min(a, d) > 0 and max(abs(b), abs(c)) < 1e-5:
+        if min(a, d) > 0 and max(abs(b), abs(c)) < 0.001:
             yield ref, (x, y, a, d)
 
 
@@ -76,7 +76,7 @@ def restore_pdf_vector_images(pptx_path: Path, pdf_path: Path, *, project_dir=No
     prs = Presentation(str(pptx_path))
     # Count all linked panels before filtering, including pictures inside groups.
     total = sum(
-        desc.startswith("scideck:src=") and desc.lower().endswith(".pdf")
+        desc.startswith("scideck:src=") and desc.lower().endswith(VECTOR_TYPES)
         for slide in prs.slides
         for desc in slide._element.xpath(".//p:pic/p:nvPicPr/p:cNvPr/@descr")
     )
@@ -114,7 +114,7 @@ def restore_pdf_vector_images(pptx_path: Path, pdf_path: Path, *, project_dir=No
                     if b"scideck-pdf\x00" + pdf_stamp(data) not in preview:
                         print(f"[warn] {path.name} changed. Run refresh before export.")
                         continue
-                    with fitz.open("pdf", data) as panel:
+                    with panel_pdf(path, data) as panel:
                         if (panel.needs_pass or len(panel) != 1
                                 or panel[0].rotation):
                             continue

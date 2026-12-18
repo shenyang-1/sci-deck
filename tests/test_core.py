@@ -78,10 +78,10 @@ def test_svg_placeholder_refresh_inspect_pull(tmp_path: Path):
 
     run_deck(tpl, out, [("fig1", slide_fn)], project_dir=tmp_path, layout=6, cli_args=["--fresh"])
 
-    # Verify SVG embedded + content type registered
+    # SVG source stays external
     with zipfile.ZipFile(out) as z:
-        assert any(n.endswith(".svg") for n in z.namelist())
-        assert "image/svg+xml" in z.read("[Content_Types].xml").decode("utf-8")
+        assert not any(n.endswith(".svg") for n in z.namelist())
+        assert "image/svg+xml" not in z.read("[Content_Types].xml").decode("utf-8")
 
     # Simulate PowerPoint hand-tweaks (drag panel_a + drag cap_a + add manual textbox)
     prs = Presentation(str(out))
@@ -110,10 +110,10 @@ def test_svg_placeholder_refresh_inspect_pull(tmp_path: Path):
     assert by_name["scideck:fig1:cap_a"]["x"] == 25.0
     assert by_name["User Note"]["managed"] is False
 
-    # Pull extracts updated V2 SVG
+    assert by_name["scideck:fig1:panel_a"]["kind"] == "svg"
     pulled = pull_images_from_pptx(out, tmp_path / "pulled")
-    assert len(pulled) == 1 and pulled[0].name == "01_fig1_panel_a.svg"
-    assert "V2" in pulled[0].read_text(encoding="utf-8")
+    assert len(pulled) == 1 and pulled[0].name == "01_fig1_panel_a.png"
+    assert pulled[0].read_bytes() != pic.image.blob
 
 
 def test_extract_pptx_raster_pics_crop_and_skips(tmp_path: Path):
@@ -185,7 +185,7 @@ def test_cropped_refresh_keeps_frame_and_no_svg_bloat(tmp_path: Path):
     assert (int(pic3.left), int(pic3.top), int(pic3.width), int(pic3.height)) == orig_box
     with zipfile.ZipFile(out) as z:
         svg_parts = [n for n in z.namelist() if n.endswith(".svg")]
-        assert len(svg_parts) == 1, svg_parts
+        assert not svg_parts
 
 
 def test_restore_pdf_raster_replaces_unique_and_skips_cross_page_shared_xref(tmp_path: Path):

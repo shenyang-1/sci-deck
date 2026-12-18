@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import subprocess
@@ -11,19 +10,16 @@ from pathlib import Path
 from typing import Callable
 
 from pptx import Presentation
-from pptx.opc.constants import RELATIONSHIP_TYPE as RT
-from pptx.opc.package import Part
 from pptx.oxml.ns import qn
 
 from .canvas import SlideCanvas, render_spec_slide
 from .media import (
+    VECTOR_TYPES,
     get_svg_rid,
     picture_source,
     resolve_source,
     image_natural_size,
-    next_media_partname,
-    render_svg_fallback_png,
-    set_svg_ext,
+    remove_svg_ext,
     slide_id_of,
 )
 from .text import DEFAULT_THEME
@@ -229,30 +225,14 @@ def refresh_images_in_pptx(
             old_img_rid = blip.get(qn("r:embed"))
             old_svg_rid = get_svg_rid(blip)
 
-            if src_path.suffix.lower() == ".svg":
-                svg_bytes = src_path.read_bytes()
-                if old_svg_rid and old_svg_rid in slide.part.rels and slide.part.related_part(old_svg_rid).blob == svg_bytes:
-                    svg_rid = old_svg_rid
-                else:
-                    pkg = slide.part.package
-                    svg_part = Part(next_media_partname(pkg, "svg"), "image/svg+xml", pkg, blob=svg_bytes)
-                    svg_rid = slide.part.relate_to(svg_part, RT.IMAGE)
-                png_bytes = render_svg_fallback_png(src_path, pw)
-                _, png_rid = slide.part.get_or_add_image_part(io.BytesIO(png_bytes))
-                blip.set(qn("r:embed"), png_rid)
-                set_svg_ext(blip, svg_rid)
-                if old_svg_rid != svg_rid:
-                    _drop_rel_if_unused(slide, old_svg_rid)
-                if old_img_rid != png_rid:
-                    _drop_rel_if_unused(slide, old_img_rid)
-            else:
-                source = picture_source(src_path, round(pw * nat_w / vis_w))
-                _, img_rid = slide.part.get_or_add_image_part(source)
-                blip.set(qn("r:embed"), img_rid)
-                set_svg_ext(blip, None)
+            source = picture_source(src_path, round(pw * nat_w / vis_w))
+            _, img_rid = slide.part.get_or_add_image_part(source)
+            blip.set(qn("r:embed"), img_rid)
+            if old_svg_rid:
+                remove_svg_ext(blip)
                 _drop_rel_if_unused(slide, old_svg_rid)
-                if old_img_rid != img_rid:
-                    _drop_rel_if_unused(slide, old_img_rid)
+            if old_img_rid != img_rid:
+                _drop_rel_if_unused(slide, old_img_rid)
             slide_changed = True
             replaced_count += 1
         if slide_changed:
@@ -297,8 +277,9 @@ def export_layout_json(
             }
             if descr.startswith("scideck:src="):
                 entry["source"] = descr[len("scideck:src="):]
-                if entry["source"].lower().endswith(".pdf"):
-                    entry["kind"] = "pdf"
+                suffix = Path(entry["source"]).suffix.lower()
+                if suffix in VECTOR_TYPES:
+                    entry["kind"] = suffix[1:]
             if sh.has_text_frame and sh.text_frame.text.strip():
                 entry["text"] = sh.text_frame.text.strip()
             items.append(entry)

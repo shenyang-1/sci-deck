@@ -10,7 +10,7 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR
 from pptx.util import Mm, Pt
 
-from .media import add_svg_picture, image_natural_size, picture_source, source_tag
+from .media import image_natural_size, picture_source, source_tag
 from .text import rgb, write_rich_text
 
 PT_PER_MM = 72.0 / 25.4
@@ -97,10 +97,7 @@ class SlideCanvas:
             pl, pt_ = l, t
 
         u = self._u
-        if img_path.suffix.lower() == ".svg":
-            shp = add_svg_picture(self.slide, img_path, u(pl), u(pt_), u(pw), u(ph))
-        else:
-            shp = self.slide.shapes.add_picture(picture_source(img_path, u(pw)), u(pl), u(pt_), u(pw), u(ph))
+        shp = self.slide.shapes.add_picture(picture_source(img_path, u(pw)), u(pl), u(pt_), u(pw), u(ph))
         shp.name = self._tag(role)
         shp._element.nvPicPr.cNvPr.set("descr", source_tag(img_path, self.project_dir))
         _attach_box(shp, (pl, pt_, pw, ph), self.unit)

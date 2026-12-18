@@ -88,7 +88,7 @@ def save_fig(
     fig,
     out_stem: str | Path,
     dpi: int = 300,
-    formats: tuple[str, ...] = ("png", "svg"),
+    formats: tuple[str, ...] = ("pdf",),
 ) -> list[Path]:
     """Save figure with clean white background and tight margins."""
     stem = Path(out_stem)

@@ -55,7 +55,8 @@ def test_rebuild_keeps_manual_layers_and_reclaims_unused_media(tmp_path):
     ]
     assert shapes[0].shapes[0].image.blob != shapes[1].image.blob
     with ZipFile(out) as package:
-        assert len([n for n in package.namelist() if n.endswith(".svg")]) == 1
+        assert not any(n.endswith(".svg") for n in package.namelist())
+        assert len([n for n in package.namelist() if n.startswith("ppt/media/")]) == 3
 
 
 def test_unknown_target_does_not_replace_deck(tmp_path):

@@ -15,15 +15,19 @@ def _panel(path, width):
         path.write_bytes(doc.tobytes())
 
 
-def _fixture(folder, shared=False):
-    source = folder / "panel.pdf"
-    _panel(source, 0.45)
+def _fixture(folder, shared=False, ext="pdf"):
+    source = folder / f"panel.{ext}"
+    if ext == "svg":
+        source.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="144" height="72">'
+                          '<path d="M14.4 36 H129.6" stroke="black" stroke-width="0.45"/></svg>')
+    else:
+        _panel(source, 0.45)
     pptx, pdf = folder / "slide.pptx", folder / "slide.pdf"
     prs = Presentation()
     prs.slide_width, prs.slide_height = Pt(288), Pt(180)
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     ctx = SlideCanvas(prs, slide, "demo", folder, DEFAULT_THEME, unit="pt")
-    pic = ctx.pic("panel.pdf", 24, 36, w=144, role="panel")
+    pic = ctx.pic(source.name, 24, 36, w=144, role="panel")
     png = pic.image.blob
     prs.save(pptx)
 
@@ -37,10 +41,11 @@ def _fixture(folder, shared=False):
     return pptx, pdf
 
 
-def test_vector_restores_stroke_and_keeps_overlay(tmp_path):
+@pytest.mark.parametrize("ext", ["pdf", "svg"])
+def test_vector_restores_stroke_and_keeps_overlay(tmp_path, ext):
     from sci_deck import restore_pdf_vector_images
 
-    pptx, pdf = _fixture(tmp_path)
+    pptx, pdf = _fixture(tmp_path, ext=ext)
     before = pptx.read_bytes()
     assert restore_pdf_vector_images(pptx, pdf) == 1
     assert pptx.read_bytes() == before
@@ -122,8 +127,8 @@ def test_export_restores_before_render(tmp_path, monkeypatch, dpi):
     pptx, pdf = _fixture(tmp_path)
     commands = []
     monkeypatch.setattr("sci_deck.export.subprocess.run", lambda cmd, check: commands.append(cmd))
-    export_outputs(pptx, tmp_path, [(1, "demo")], pdf_path=pdf, dpi=dpi, preview=True)
-    assert len(commands) == 1 and "-Specs" in commands[0] and "-PdfPath" in commands[0]
+    export_outputs(pptx, tmp_path, [(1, "demo")], pdf_path=pdf, dpi=dpi)
+    assert len(commands) == 1 and "-Specs" not in commands[0] and "-PdfPath" in commands[0]
     with fitz.open(pdf) as doc:
         assert doc[0].get_drawings()[-2]["width"] == pytest.approx(0.45, abs=0.001)
         if dpi:
